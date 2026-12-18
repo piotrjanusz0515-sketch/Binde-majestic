@@ -27,7 +27,7 @@ import urllib.request
 from ctypes import wintypes
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 if sys.platform != "win32":
     print("Ten binder działa tylko na Windowsie.")
@@ -40,7 +40,7 @@ import uid_catcher
 import updater
 
 # Przy każdym wydaniu podbij tę wartość (tag na GitHubie: v + ten numer)
-APP_VERSION = "1.3.Beta"
+APP_VERSION = "1.4.Beta"
 
 try:
     from google import genai
@@ -2180,7 +2180,7 @@ CLOTHES_CATS = (
     ("top", "Góra"), ("legs", "Dół"), ("undershirt", "Podkoszulki"), ("shoes", "Obuwie"),
     ("watch", "Zegarki"), ("mask", "Maski"), ("decal", "Naszywki"), ("accessory", "Akcesoria"),
     ("head", "Nakrycie głowy"), ("bag", "Plecaki"), ("glasses", "Okulary"), ("ear", "Uszy"),
-    ("gloves", "Rękawice"),
+    ("gloves", "Rękawice"), ("hair", "Fryzury"),
 )
 CL_LOCK = threading.Lock()
 CL_STATE = {"running": False, "done": 0, "total": 0, "msg": "", "error": ""}
@@ -2194,6 +2194,13 @@ _CL_HASH = re.compile(r"clothesImages(?:/|%2F)([0-9a-fA-F]+)\.webp")
 _CL_ALT = re.compile(r'alt="([^"]*)"')
 _CL_TEX = re.compile(r"[?&;]texture=(\d+)")
 _CL_TAGS = re.compile(r"<[^>]+>")
+_CL_SRC = re.compile(r'\bsrc="([^"]+)"', re.I)
+CL_SITE = "https://wiki.gta5majestic.com"
+CL_IMG_DIR = DATA_DIR / "img_cache"
+CL_IMG_SEM = threading.Semaphore(6)
+_CL_SRC_TPL = [None]                      # szablon adresu zdjęcia odczytany ze strony wiki
+_CL_TPL_CACHE = {"loaded": False, "v": None}
+_IMG_EXT = {"image/webp": "webp", "image/png": "png", "image/jpeg": "jpg", "image/avif": "avif", "image/gif": "gif"}
 _CL_CATWORDS = re.compile(
     r"\s(?:Góra|Dół|Podkoszulki|Obuwie|Godzina|Maski|Naszywki|Akcesoria|Nakrycie głowy|"
     r"Plecaki|Przygotowane|Uszy|Rękawice|Zegarki|Okulary)\s"
@@ -2241,6 +2248,12 @@ def _clothes_parse(html_text):
                 hm = _CL_HASH.search(tag)
                 if not hm:
                     continue
+                if _CL_SRC_TPL[0] is None:
+                    sm = _CL_SRC.search(tag)
+                    if sm:
+                        src = urljoin(CL_SITE + "/", html_lib.unescape(sm.group(1)))
+                        if hm.group(1) in src:
+                            _CL_SRC_TPL[0] = src.replace(hm.group(1), "{h}", 1)
                 am = _CL_ALT.search(tag)
                 alt = html_lib.unescape(am.group(1)).strip() if am else ""
                 it["tx"].setdefault(tex, (alt, hm.group(1)))
@@ -2268,6 +2281,67 @@ def _clothes_parse(html_text):
             "v": [[tt, tx[tt][0], tx[tt][1]] for tt in texs],
         })
     return out
+
+
+def _img_mime(data):
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[4:8] == b"ftyp":
+        return "image/avif"
+    if data[:3] == b"GIF":
+        return "image/gif"
+    return ""
+
+
+def _clothes_img_urls(h):
+    if not _CL_TPL_CACHE["loaded"]:
+        _CL_TPL_CACHE.update(loaded=True, v=clothes_load().get("img"))
+    urls = []
+    if _CL_TPL_CACHE["v"]:
+        urls.append(_CL_TPL_CACHE["v"].replace("{h}", h))
+    urls.append(f"{CL_SITE}/images/clothesImages/{h}.webp")
+    urls.append(f"{CL_SITE}/_next/image?url=%2Fimages%2FclothesImages%2F{h}.webp&w=384&q=75")
+    return list(dict.fromkeys(urls))
+
+
+def clothes_image(h):
+    """Zdjęcie ubrania jako data URL. Pobiera Python (z nagłówkami przeglądarki), cache na dysku."""
+    h = str(h or "")
+    if not re.fullmatch(r"[0-9a-fA-F]{4,64}", h):
+        return ""
+    try:
+        for mime, ext in _IMG_EXT.items():
+            f = CL_IMG_DIR / f"{h}.{ext}"
+            if f.exists():
+                return f"data:{mime};base64," + base64.b64encode(f.read_bytes()).decode()
+        last = ""
+        with CL_IMG_SEM:
+            for url in _clothes_img_urls(h):
+                try:
+                    req = urllib.request.Request(url, headers={
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+                        "Referer": CL_SITE + "/pl/clothes",
+                        "Accept": "image/avif,image/webp,image/png,image/*;q=0.8,*/*;q=0.5",
+                    })
+                    with urllib.request.urlopen(req, timeout=20) as r:
+                        data = r.read(4_000_000)
+                    mime = _img_mime(data)
+                    if mime and len(data) > 100:
+                        CL_IMG_DIR.mkdir(parents=True, exist_ok=True)
+                        (CL_IMG_DIR / f"{h}.{_IMG_EXT[mime]}").write_bytes(data)
+                        return f"data:{mime};base64," + base64.b64encode(data).decode()
+                    last = f"{url} -> to nie obraz"
+                except Exception as e:
+                    last = f"{url} -> {e}"
+        log.warning("Ubrania: nie pobrano zdjęcia %s (%s)", h, last)
+    except Exception:
+        log.exception("clothes_image")
+    return ""
 
 
 def _clothes_scrape_cat(gender, cat, page_param):
@@ -2301,6 +2375,7 @@ def _clothes_worker():
         with CL_LOCK:
             CL_STATE.update(running=True, done=0, total=len(combos), msg="Start…", error="")
         prev = clothes_load()
+        _CL_SRC_TPL[0] = None
         all_items, info, page_param = [], {}, [None]
         for n, (g, c, label) in enumerate(combos):
             with CL_LOCK:
@@ -2320,7 +2395,9 @@ def _clothes_worker():
                 log.warning("Ubrania: %s – pobrano %s z %s", key, len(items), total)
         if not all_items:
             raise RuntimeError("Nie pobrano żadnych ubrań – sprawdź połączenie z internetem.")
-        atomic_json_write(CLOTHES_FILE, {"updated": time.time(), "items": all_items, "info": info})
+        atomic_json_write(CLOTHES_FILE, {"updated": time.time(), "items": all_items, "info": info,
+                                         "img": _CL_SRC_TPL[0] or prev.get("img")})
+        _CL_TPL_CACHE["loaded"] = False
         with CL_LOCK:
             CL_STATE.update(done=len(combos), msg=f"Gotowe: {len(all_items)} ubrań")
     except Exception as e:
@@ -2423,6 +2500,9 @@ class Api:
 
     def clothes_refresh(self):
         return clothes_start_refresh()
+
+    def clothes_img(self, h):
+        return clothes_image(h)
 
     def clothes_status(self):
         with CL_LOCK:
@@ -4901,11 +4981,13 @@ async function showPanel(on){
 const W_CATS = [
   ['all','Wszystko'],['top','Góra'],['legs','Dół'],['undershirt','Podkoszulki'],['shoes','Obuwie'],
   ['watch','Zegarki'],['mask','Maski'],['decal','Naszywki'],['accessory','Akcesoria'],
-  ['head','Nakrycie głowy'],['bag','Plecaki'],['glasses','Okulary'],['ear','Uszy'],['gloves','Rękawice'],
+  ['head','Nakrycie głowy'],['bag','Plecaki'],['glasses','Okulary'],['ear','Uszy'],['gloves','Rękawice'],['hair','Fryzury'],
 ];
 const W_NAMES = Object.fromEntries(W_CATS);
 const W_CDN = 'https://wiki.gta5majestic.com/images/clothesImages/';
-let wData = null, wGen = 'm', wCat = 'all', wQuery = '', wPoll = 0, wItem = null;
+let wData = null, wGen = 'm', wCat = 'all', wQuery = '', wDraft = '', wPoll = 0, wItem = null;
+const wImgCache = new Map(), wPending = new Map();
+let wObs = null;
 
 function wThumb(h){ return h ? `${W_CDN}${h}.webp` : ''; }
 function wCmd(it, tex){
@@ -4918,6 +5000,38 @@ function wCopy(txt, btn){
   btn.textContent = '✓ Skopiowano';
   setTimeout(() => { if(btn.isConnected) btn.textContent = old; }, 1100);
 }
+function wImgTag(h){
+  if(!h || wImgCache.get(h) === 0) return '<small>brak podglądu</small>';
+  const c = wImgCache.get(h);
+  return `<img data-h="${h}" alt="" ${c ? `src="${c}"` : ''}>`;
+}
+function wFetchImg(h){
+  if(wImgCache.has(h)) return Promise.resolve(wImgCache.get(h) || '');
+  if(wPending.has(h)) return wPending.get(h);
+  const p = pywebview.api.clothes_img(h)
+    .then(s => { wImgCache.set(h, s || 0); wPending.delete(h); return s || ''; })
+    .catch(() => { wPending.delete(h); return ''; });
+  wPending.set(h, p);
+  return p;
+}
+function wLoadImgs(){
+  const root = $('wear-root'); if(!root) return;
+  if(wObs) wObs.disconnect();
+  wObs = new IntersectionObserver(es => es.forEach(e => {
+    if(!e.isIntersecting) return;
+    const img = e.target; wObs.unobserve(img);
+    wFetchImg(img.dataset.h).then(src => {
+      if(!img.isConnected) return;
+      if(src) img.src = src; else img.parentNode.innerHTML = '<small>brak podglądu</small>';
+    });
+  }), {rootMargin:'300px'});
+  root.querySelectorAll('img[data-h]').forEach(img => { if(!img.getAttribute('src')) wObs.observe(img); });
+}
+function wSearch(){
+  wQuery = wDraft.trim(); wItem = null; renderWear();
+  const i = $('wq'); if(i){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+}
+function wClear(){ wDraft = ''; wSearch(); }
 function wOpen(idx){ wItem = wFiltered()[idx] || null; renderWear(); }
 function wClose(){ wItem = null; renderWear(); }
 
@@ -4953,6 +5067,7 @@ function renderWear(){
           <small style="color:var(--mute)">${W_NAMES[wItem.c]||wItem.c} · ${wItem.g==='m'?'Mężczyzna':'Kobieta'} · ID ${wItem.i}</small></div>
         <button class="btn-sm" onclick="wClose()">✕</button>
       </div>
+      <div class="wimg" style="width:200px;height:200px;margin:12px auto 0">${wImgTag(wItem.t)}</div>
       <div class="row" style="margin:12px 0">
         <code style="flex:1;padding:8px 12px;border-radius:10px;background:var(--bg)">${esc(wCmd(wItem))}</code>
         <button class="pink btn-sm" onclick="wCopy(${JSON.stringify(wCmd(wItem))},this)">Kopiuj komendę</button>
@@ -4961,7 +5076,7 @@ function renderWear(){
         <div class="wvars" style="margin-top:8px">${wItem.v.map(([tex, vname, hash]) => {
           const cmd = wCmd(wItem, tex);
           return `<div class="wv card" style="padding:8px;margin:0">
-            <div class="wimg">${hash ? `<img src="${wThumb(hash)}" loading="lazy">` : '—'}</div>
+            <div class="wimg">${wImgTag(hash)}</div>
             <b style="font-size:11.5px">${esc(vname || ('Tekstura ' + tex))}</b>
             <small>ID: ${tex}</small>
             <button class="btn-sm" onclick="wCopy(${JSON.stringify(cmd)},this)">${esc(cmd)}</button>
@@ -4985,26 +5100,29 @@ function renderWear(){
     <div class="row" style="margin-bottom:10px">
       <button class="wchip ${wGen==='m'?'sel':''}" onclick="wGen='m';wItem=null;renderWear()">Mężczyzna</button>
       <button class="wchip ${wGen==='f'?'sel':''}" onclick="wGen='f';wItem=null;renderWear()">Kobieta</button>
-      <input style="flex:1;min-width:200px" placeholder="Szukaj po nazwie, ID lub komendzie…" value="${esc(wQuery)}" oninput="wQuery=this.value;renderWear()">
+      <input id="wq" style="flex:1;min-width:200px" placeholder="Wpisz i naciśnij Enter…" value="${esc(wDraft)}" oninput="wDraft=this.value" onkeydown="if(event.key==='Enter')wSearch()">
+      <button class="pink btn-sm" onclick="wSearch()">Szukaj</button>
+      ${wQuery ? `<button class="btn-sm" onclick="wClear()">✕ ${esc(wQuery)}</button>` : ''}
     </div>
-    <div class="row" style="gap:6px">${W_CATS.map(([id, lbl]) =>
+    <div class="row" style="gap:6px">${W_CATS.filter(([id]) => id === 'all' || wCat === id || count(id) > 0).map(([id, lbl]) =>
       `<button class="wchip ${wCat===id?'sel':''}" onclick="wCat='${id}';renderWear()">${lbl}<small>${count(id)}</small></button>`
     ).join('')}</div>
     ${!items.length
       ? `<div class="card"><p>Lista nie została jeszcze pobrana. Kliknij <b>„Aktualizuj z Wiki”</b>, aby pobrać dozwolone ubrania z Majestic Wiki.</p></div>`
       : !list.length
-        ? `<div class="card"><p>Brak ubrań pasujących do filtrów.</p></div>`
+        ? `<div class="card"><p>${wQuery ? `Brak wyników dla „${esc(wQuery)}”.` : 'Brak ubrań pasujących do filtrów.'}</p></div>`
         : `<div class="wgrid">${list.map((it, idx) => {
             const cmd = wCmd(it);
             const vars = (it.v && it.v.length > 1) ? ` · ${it.v.length} tekst.` : '';
             return `<div class="wcard" onclick="wOpen(${idx})">
-              <div class="wimg">${it.t ? `<img src="${wThumb(it.t)}" loading="lazy" onerror="this.style.display='none'">` : '<small>brak podglądu</small>'}</div>
+              <div class="wimg">${wImgTag(it.t)}</div>
               <b>${esc(it.n)}</b>
               <small>${W_NAMES[it.c]||it.c} · #${it.i}${vars}</small>
               <button class="btn-sm" onclick="event.stopPropagation();wCopy(${JSON.stringify(cmd)},this)">${esc(cmd)}</button>
             </div>`;
           }).join('')}</div>`}
     ${modal}`;
+  wLoadImgs();
 }
 
 async function refreshClothes(){
