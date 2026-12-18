@@ -40,7 +40,7 @@ import uid_catcher
 import updater
 
 # Przy każdym wydaniu podbij tę wartość (tag na GitHubie: v + ten numer)
-APP_VERSION = "1.2.Beta"
+APP_VERSION = "1.3.Beta"
 
 try:
     from google import genai
