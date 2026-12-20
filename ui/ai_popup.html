@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8">
+<link rel="stylesheet" href="ai_popup.css">
+<div class="box">
+  <div class="top pywebview-drag-region">
+    <span class="dot"></span>
+    <b>Asystent AI · Szybkie pytanie</b>
+    <button class="xbtn" onclick="pywebview.api.close_ai_popup()">✕</button>
+  </div>
+  <div class="uid-bar" id="uid-bar">
+    <span>Namierzony gracz: <b id="uid-val"></b></span>
+    <button class="ask" style="padding:3px 9px;font-size:11px" onclick="insertUid()">+ Wstaw UID</button>
+  </div>
+  <div class="inp-row">
+    <input id="q" placeholder="Pytanie lub wklej zdjęcie (Ctrl+V)…" onkeydown="if(event.key==='Enter')sendQ();if(event.key==='Escape')pywebview.api.close_ai_popup()">
+    <label class="ask" style="display:grid;place-items:center;padding:0 10px" title="Załącz zdjęcie">📷<input id="fimg" type="file" accept="image/*" hidden onchange="pickFile(this)"></label>
+    <button class="ask" id="btn" onclick="sendQ()">Zapytaj</button>
+  </div>
+  <div class="img-strip" id="img-strip">
+    <img id="img-prev" src="">
+    <span style="flex:1">Załączono zdjęcie</span>
+    <button class="xbtn" onclick="clearImg()">✕</button>
+  </div>
+  <div class="ans empty" id="ans">Zadaj pytanie lub wklej zrzut ekranu (Ctrl+V).<br>AI korzysta z Twojej Bazy Wiedzy.</div>
+  <div class="cmds" id="cmds"></div>
+</div>
+<script src="ai_popup.js"></script>

@@ -31,7 +31,10 @@ BASE_DIR = Path(__file__).resolve().parent
 BACKUP_DIR = BASE_DIR / "dane" / "backup_update"
 MAIN_FILE = "binder_radial.py"
 NOTES_FILE = "ZMIANY.txt"
-ALLOWED_SUFFIXES = (".py", ".ico")   # folder "dane" (ustawienia, hasła, klucze) nigdy nie jest ruszany
+ALLOWED_SUFFIXES = (".py", ".ico")   # pliki z głównego katalogu repo
+UI_DIR_NAME = "ui"                    # wygląd programu
+UI_SUFFIXES = (".html", ".css", ".js")
+# folder "dane" (ustawienia, hasła, klucze) nigdy nie jest ruszany
 
 RAW_URL = "https://raw.githubusercontent.com/{repo}/HEAD/{name}"
 ZIP_URL = "https://github.com/{repo}/archive/HEAD.zip"
@@ -207,6 +210,32 @@ def _replace(path: Path, data: bytes):
     raise RuntimeError(f"Plik {path.name} jest zablokowany.")
 
 
+def _ui_target(name: str):
+    """Ścieżka pliku z archiwum repo -> 'ui/plik' (albo None, jeśli to nie plik interfejsu)."""
+    parts = name.split("/")
+    if len(parts) == 3 and parts[1] == UI_DIR_NAME and parts[2].lower().endswith(UI_SUFFIXES) \
+            and "\\" not in parts[2] and ":" not in parts[2]:
+        return f"{UI_DIR_NAME}/{parts[2]}"
+    return None
+
+
+def ensure_ui() -> bool:
+    """Gdy brakuje folderu ui (np. po aktualizacji starszą wersją programu), pobiera go z repozytorium."""
+    marker = BASE_DIR / UI_DIR_NAME / "main.html"
+    if _frozen() or marker.exists():
+        return marker.exists() or _frozen()
+    try:
+        with zipfile.ZipFile(io.BytesIO(_get(ZIP_URL.format(repo=GITHUB_REPO)))) as z:
+            for name in z.namelist():
+                target = _ui_target(name)
+                if target:
+                    (BASE_DIR / target).parent.mkdir(parents=True, exist_ok=True)
+                    _replace(BASE_DIR / target, z.read(name))
+    except Exception:
+        return False
+    return marker.exists()
+
+
 def install(current: str) -> str:
     """Pobiera i instaluje najnowszą wersję. Zwraca jej numer (np. 'v3.5')."""
     if _frozen():
@@ -216,13 +245,18 @@ def install(current: str) -> str:
     with zipfile.ZipFile(io.BytesIO(_get(ZIP_URL.format(repo=GITHUB_REPO)))) as z:
         for name in z.namelist():
             parts = name.split("/")
-            # tylko pliki z głównego katalogu repo (pierwszy człon to folder z archiwum)
-            if len(parts) == 2 and "\\" not in parts[1] and ":" not in parts[1] \
-                    and parts[1].lower().endswith(ALLOWED_SUFFIXES):
+            # pliki z głównego katalogu repo oraz z folderu ui/ (pierwszy człon to folder z archiwum)
+            if any("\\" in p or ":" in p for p in parts[1:]):
+                continue
+            if len(parts) == 2 and parts[1].lower().endswith(ALLOWED_SUFFIXES):
                 files[parts[1]] = z.read(name)
+            elif _ui_target(name):
+                files[_ui_target(name)] = z.read(name)
 
     if MAIN_FILE not in files:
         raise RuntimeError(f"W repozytorium brakuje pliku {MAIN_FILE}.")
+    if not any(n.startswith(UI_DIR_NAME + "/") for n in files) and not (BASE_DIR / UI_DIR_NAME).is_dir():
+        raise RuntimeError("W repozytorium brakuje folderu ui (wygląd programu).")
 
     latest = _version_of(files[MAIN_FILE])
     if _version(latest) <= _version(current):
@@ -239,11 +273,13 @@ def install(current: str) -> str:
     BACKUP_DIR.mkdir(parents=True, exist_ok=True)
     existed = [n for n in files if (BASE_DIR / n).exists()]
     for name in existed:
+        (BACKUP_DIR / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(BASE_DIR / name, BACKUP_DIR / name)
 
     done = []
     try:
         for name, data in files.items():
+            (BASE_DIR / name).parent.mkdir(parents=True, exist_ok=True)
             _replace(BASE_DIR / name, data)
             done.append(name)
     except Exception:

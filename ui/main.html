@@ -1,0 +1,55 @@
+<!doctype html><meta charset="utf-8">
+<link rel="stylesheet" href="main.css">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700&display=swap" rel="stylesheet">
+
+<div id="splash">
+  <svg width="150" height="150" viewBox="0 0 150 150" fill="none">
+    <circle class="ring" cx="75" cy="75" r="68" stroke="var(--acc)" stroke-width="3" stroke-linecap="round"/>
+    <path class="hex" d="M75 24 119 50v50L75 126 31 100V50z" stroke="var(--acc)" stroke-width="4" stroke-linejoin="round"/>
+    <path class="bolt" d="M82 45 55 80h17l-6 28 30-39H78z" fill="var(--acc)"/>
+  </svg>
+  <div class="name">BINDER<span>.</span></div>
+  <div class="load"><i></i></div>
+</div>
+<div id="bg"></div>
+
+<!-- DRZEWKO HOME -->
+<div id="home">
+  <div id="hint">Przeciągaj węzły · przeciągaj tło = przesuwanie planszy · kółko = zoom · podwójne kliknięcie = reset widoku</div>
+  <div id="viewport">
+    <div id="tree">
+      <svg id="lines" viewBox="0 0 1600 1100" preserveAspectRatio="xMidYMid meet"></svg>
+      <div id="center" data-id="root">BINDER<span>.</span></div>
+    </div>
+  </div>
+  <div id="status-pill">
+    <span id="bind-state">Bindy: …</span>
+    <button onclick="toggleBinds()">F6 Toggle</button>
+    <button onclick="resetTreeLayout()">Reset układu</button>
+    <button id="upd-pill" class="pink" style="display:none" onclick="openUpdates()">Dostępna aktualizacja</button>
+  </div>
+</div>
+
+<!-- APP (sekcje) -->
+<div id="app">
+  <div id="top">
+    <button class="back" onclick="goHome()">← Drzewko</button>
+    <div class="title" id="top-title">Sekcja</div>
+    <div class="spacer"></div>
+    <div id="nav-mini"></div>
+  </div>
+  <aside id="side">
+    <h4 id="head"></h4>
+    <button class="pink" onclick="add()">+ Dodaj</button>
+    <button class="btn" id="kbimp" onclick="kbImport()" style="display:none" title="Dodaj notatki z pliku .json (niczego nie nadpisuje)">Importuj</button>
+    <button class="btn" id="kbexp" onclick="kbExport()" style="display:none" title="Zapisz bazę wiedzy do pliku .json">Eksportuj</button>
+    <button class="btn" id="wearbtn" onclick="go('wear')" style="display:none">Ubrania rządowe →</button>
+    <button class="btn pink" id="aibtn" onclick="go('ai')" style="display:none">Asystent AI →</button>
+    <input id="q" placeholder="Szukaj…" oninput="window.list()">
+    <div id="list"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<div id="toast">✓ Zapisano</div>
+
+<script src="main.js"></script>
